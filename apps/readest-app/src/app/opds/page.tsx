@@ -1243,6 +1243,87 @@ export default function BrowserPage() {
     setShowAddCatalog(false);
   }, [newCatalogName, state.currentURL, catalog, envConfig, _]);
 
+  // BookStream: one-tap reading is explicit, and limited to the public
+  // Gutenberg catalog. Other OPDS feeds retain the normal detail flow.
+  const quickReadBusy = useRef(false);
+  const [quickReadTitle, setQuickReadTitle] = useState('');
+  const handleQuickReadSelect = async (groupIndex: number, itemIndex: number) => {
+    const openDetails = () => handlePublicationSelect(groupIndex, itemIndex);
+    if (quickReadBusy.current) return;
+    const publication =
+      state.feed?.groups?.[groupIndex]?.publications?.[itemIndex] ||
+      state.feed?.publications?.[itemIndex];
+    if (searchParams?.get('quick') !== '1' || !publication || !appService || !libraryLoaded) {
+      openDetails();
+      return;
+    }
+    const isGutenberg = (value: string) => {
+      try {
+        const url = new URL(value);
+        return (
+          url.protocol === 'https:' &&
+          ['www.gutenberg.org', 'gutenberg.org'].includes(url.hostname) &&
+          !url.username && !url.password && !url.port
+        );
+      } catch {
+        return false;
+      }
+    };
+    if (!isGutenberg(state.baseURL)) {
+      openDetails();
+      return;
+    }
+    const candidates = publication.links.flatMap((link) => {
+      const rels = Array.isArray(link.rel) ? link.rel : [link.rel ?? ''];
+      if (
+        !link.href ||
+        link.templated ||
+        link.properties?.price ||
+        link.properties?.indirectAcquisition ||
+        parseMediaType(link.type)?.mediaType !== 'application/epub+zip' ||
+        !rels.some((rel) => rel === REL.ACQ || rel === REL.ACQ + '/open-access')
+      ) return [];
+      const url = resolveURL(link.href, state.baseURL);
+      return isGutenberg(url) ? [{ url, type: link.type }] : [];
+    });
+    if (!candidates.length) {
+      openDetails();
+      return;
+    }
+    quickReadBusy.current = true;
+    setQuickReadTitle(getOPDSLocalizedText(publication.metadata.title) || _('Untitled'));
+    try {
+      const existing = await findBookByOPDSSources(appService, {
+        catalogId: catalogSourceId,
+        sourceUrls: candidates.map((candidate) => candidate.url),
+        library: useLibraryStore.getState().library,
+      }).catch(() => null);
+      if (existing) {
+        navigateToReader(router, [existing.hash]);
+        return;
+      }
+      for (const candidate of candidates) {
+        try {
+          const book = await handleDownload(candidate.url, candidate.type, undefined, publication);
+          if (book) {
+            navigateToReader(router, [book.hash]);
+            return;
+          }
+        } catch {
+          // Try the next eligible edition; preserve the manual detail fallback.
+        }
+      }
+      eventDispatcher.dispatch('toast', {
+        type: 'warning',
+        message: 'Could not open this book automatically. Choose a format or try again.',
+      });
+      openDetails();
+    } finally {
+      quickReadBusy.current = false;
+      setQuickReadTitle('');
+    }
+  };
+
   const isWebPwa = appService?.appPlatform === 'web' && appService.hasSafeAreaInset;
   const listView = settings.opdsViewMode === 'list';
   const handleToggleListView = () =>
@@ -1281,6 +1362,12 @@ export default function BrowserPage() {
           onToggleListView={handleToggleListView}
         />
       </div>
+      {quickReadTitle && (
+        <div role='status' aria-live='polite' className='bg-base-200 flex items-center gap-3 px-4 py-3'>
+          <span className='loading loading-spinner loading-sm' />
+          <span>Opening {quickReadTitle}…</span>
+        </div>
+      )}
       <main className='flex-1 overflow-auto'>
         {viewMode === 'loading' && (
           <div className='flex h-full items-center justify-center'>
@@ -1310,7 +1397,7 @@ export default function BrowserPage() {
             feed={state.feed}
             baseURL={state.baseURL}
             onNavigate={handleNavigate}
-            onPublicationSelect={handlePublicationSelect}
+            onPublicationSelect={handleQuickReadSelect}
             resolveURL={resolveURL}
             onGenerateCachedImageUrl={handleGenerateCachedImageUrl}
             isOPDSCatalog={isOPDSCatalog}
