@@ -2062,6 +2062,22 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           max='100'
         />
       </div>
+      {!isSelectMode && (
+        <div className='bg-base-100 shrink-0 px-4 py-3'>
+          <button
+            type='button'
+            className='btn btn-primary w-full'
+            onClick={() =>
+              router.push('/opds?quick=1&url=' + encodeURIComponent('https://www.gutenberg.org/ebooks/search.opds/'))
+            }
+          >
+            Browse &amp; Read Free Books
+          </button>
+          <p className='text-base-content/70 mt-1 text-center text-xs'>
+            BookStream · Tap a cover to open an available EPUB.
+          </p>
+        </div>
+      )}
       {(loading || isSyncing || isPullingLibrary) && (
         <div
           className={clsx(
