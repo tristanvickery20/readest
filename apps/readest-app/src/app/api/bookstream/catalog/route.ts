@@ -104,6 +104,37 @@ async function appleBooks(q: string): Promise<Entry[]> {
 export async function GET(request: NextRequest) {
   const q = (request.nextUrl.searchParams.get('q') ?? '').trim().slice(0, 160);
   const topic = (request.nextUrl.searchParams.get('topic') ?? '').trim().slice(0, 60);
+  // Independent source service. A provider outage or deployment protection
+  // failure must never take down the established in-app catalog.
+  try {
+    const engine = new URL('https://bookstream-source.vercel.app/api/catalog');
+    if (q) engine.searchParams.set('q', q);
+    if (topic) engine.searchParams.set('topic', topic);
+    const response = await fetch(engine, {
+      signal: AbortSignal.timeout(14000),
+      cache: 'no-store',
+      redirect: 'error',
+      headers: { Accept: 'application/opds+json' },
+    });
+    if (response.ok) {
+      const feed = await response.json();
+      if (Array.isArray(feed.groups) && feed.metadata && Number(feed.metadata.numberOfItems) > 0) {
+        // The client always searches the same-origin endpoint, so its
+        // authentication and known Gutenberg download checks remain intact.
+        return NextResponse.json({
+          ...feed,
+          links: [{ rel: 'search', href: '/api/bookstream/catalog{?q}', type: 'application/opds+json', templated: true }],
+        }, { headers: {
+          'Content-Type': 'application/opds+json',
+          'Cache-Control': 'private, no-store',
+          'X-BookStream-Engine': 'standalone',
+        } });
+      }
+    }
+  } catch {
+    // Existing providers are the fallback, including offline/outage scenarios.
+  }
+
   const [free, catalog] = await Promise.allSettled([gutenberg(q, topic), openLibrary(q)]);
   const books = free.status === 'fulfilled' ? free.value : [];
   const records = catalog.status === 'fulfilled' ? catalog.value : [];

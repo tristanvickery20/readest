@@ -304,7 +304,7 @@ export function PublicationView({
       if (!rels.includes('alternate')) continue;
       try {
         const url = new URL(link.href);
-        if (url.protocol === 'https:' && ['openlibrary.org', 'books.apple.com', 'itunes.apple.com'].includes(url.hostname) && !url.username && !url.password && !url.port) return url.toString();
+        if (url.protocol === 'https:' && ['openlibrary.org', 'books.apple.com', 'itunes.apple.com', 'books.google.com', 'play.google.com'].includes(url.hostname) && !url.username && !url.password && !url.port) return url.toString();
       } catch { continue; }
     }
     return null;
