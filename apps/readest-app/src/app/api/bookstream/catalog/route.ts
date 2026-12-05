@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { searchAnnaIndex } from './annaIndex';
 
 type Person = { name: string; links: [] };
 type Link = { rel: string; href: string; type: string };
@@ -79,13 +80,25 @@ export async function GET(request: NextRequest) {
   const [free, catalog] = await Promise.allSettled([gutenberg(q, topic), openLibrary(q)]);
   const books = free.status === 'fulfilled' ? free.value : [];
   const records = catalog.status === 'fulfilled' ? catalog.value : [];
+  const anna: Entry[] = searchAnnaIndex(q).map((book, index) => ({
+    metadata: {
+      id: 'anna-metadata:' + (book.isbn || String(index)),
+      title: book.title,
+      author: people(book.authors),
+      description: [book.publisher, book.year, book.isbn ? 'ISBN: ' + book.isbn : '',
+        'Bibliographic metadata only. Ebook availability is not verified.'].filter(Boolean).join(' · '),
+    },
+    links: book.isbn ? [{ rel: ACQ, href: 'https://openlibrary.org/isbn/' + book.isbn, type: 'text/html' }] : [],
+    images: book.isbn ? [{ rel: COVER, href: 'https://covers.openlibrary.org/b/isbn/' + book.isbn + '-M.jpg', type: 'image/jpeg' }] : [],
+  }));
   const groups = [
     ...(books.length ? [{ metadata: { title: 'Read free now' }, links: [], publications: books }] : []),
     ...(records.length ? [{ metadata: { title: 'Open Library • check availability' }, links: [], publications: records }] : []),
+    ...(anna.length ? [{ metadata: { title: 'Anna bibliographic records' }, links: [], publications: anna }] : []),
   ];
   const title = q ? 'Search: ' + q : topic || 'Popular free books';
-  if (free.status === 'rejected' && (!q || catalog.status === 'rejected')) {
+  if (free.status === 'rejected' && (!q || catalog.status === 'rejected') && !anna.length) {
     return NextResponse.json({ error: 'Catalog temporarily unavailable' }, { status: 503 });
   }
-  return NextResponse.json({ metadata: { title, numberOfItems: books.length + records.length, subtitle: free.status === 'rejected' ? 'Free-book provider temporarily unavailable' : catalog.status === 'rejected' ? 'Open Library temporarily unavailable' : undefined }, links: [{ rel: 'search', href: '/api/bookstream/catalog{?q}', type: 'application/opds+json', templated: true }], groups }, { headers: { 'Content-Type': 'application/opds+json', 'Cache-Control': 'private, no-store' } });
+  return NextResponse.json({ metadata: { title, numberOfItems: books.length + records.length + anna.length, subtitle: free.status === 'rejected' ? 'Free-book provider temporarily unavailable' : catalog.status === 'rejected' ? 'Open Library temporarily unavailable' : undefined }, links: [{ rel: 'search', href: '/api/bookstream/catalog{?q}', type: 'application/opds+json', templated: true }], groups }, { headers: { 'Content-Type': 'application/opds+json', 'Cache-Control': 'private, no-store' } });
 }
