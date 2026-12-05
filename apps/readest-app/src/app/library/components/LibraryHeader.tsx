@@ -51,6 +51,7 @@ interface LibraryHeaderProps {
   onSearchConfigChange: (config: LibrarySearchConfig) => void;
   onSearchQueryChange: (query: string) => void;
   onSearchQueryApply?: (query: string) => void;
+  onCatalogSearch?: (query: string) => void;
   onSearchTargetChange: (target: LibrarySearchTarget) => void;
 }
 
@@ -74,6 +75,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
   onSearchConfigChange,
   onSearchQueryChange,
   onSearchQueryApply = onSearchQueryChange,
+  onCatalogSearch,
   onSearchTargetChange,
 }) => {
   const _ = useTranslation();
@@ -126,6 +128,10 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
     searchInputRef.current?.focus();
     setHistoryOpen(false);
     onSearchQueryApply(query);
+    if (searchTarget === 'books' && query.trim() && onCatalogSearch) {
+      searchInputRef.current?.blur();
+      onCatalogSearch(query);
+    }
   };
 
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -189,7 +195,13 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
                   'touch-target w-8 rounded-full bg-transparent duration-150',
                   'focus-visible:ring-base-content/15 focus-visible:outline-hidden focus-visible:ring-2',
                 )}
-                onClick={() => onSearchTargetChange(searchTarget === 'text' ? 'books' : 'text')}
+                onClick={() => {
+                  if (onCatalogSearch && searchTarget === 'books' && searchQuery.trim()) {
+                    applySearch(searchQuery);
+                  } else {
+                    onSearchTargetChange(searchTarget === 'text' ? 'books' : 'text');
+                  }
+                }}
               >
                 {searchTarget === 'text' ? (
                   <MdManageSearch className='h-5 w-5 -translate-y-[1px]' />
@@ -201,6 +213,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
             <input
               ref={searchInputRef}
               type='text'
+              enterKeyHint='search'
               value={searchQuery}
               autoComplete='off'
               aria-label={searchTarget === 'text' ? _('Full Text Search') : _('Search Books')}
@@ -226,7 +239,9 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
               placeholder={
                 searchTarget === 'text'
                   ? _('Search contents in {{count}} Book(s)...', { count: currentBooksCount })
-                  : currentBooksCount > 1
+                  : onCatalogSearch
+                    ? 'Search books or authors...'
+                    : currentBooksCount > 1
                     ? _('Search in {{count}} Book(s)...', {
                         count: currentBooksCount,
                       })

@@ -1353,7 +1353,13 @@ export default function BrowserPage() {
         }}
       >
         <Navigation
-          searchTerm={searchTermRef.current}
+          searchTerm={searchTermRef.current || (() => {
+            try {
+              const url = new URL(state.currentURL);
+              return url.pathname === '/api/bookstream/catalog' && url.origin === window.location.origin
+                ? url.searchParams.get('q') || '' : '';
+            } catch { return ''; }
+          })()}
           onBack={handleBack}
           onForward={handleForward}
           onGoStart={handleGoStart}

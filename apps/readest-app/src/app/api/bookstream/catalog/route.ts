@@ -87,5 +87,5 @@ export async function GET(request: NextRequest) {
   if (free.status === 'rejected' && (!q || catalog.status === 'rejected')) {
     return NextResponse.json({ error: 'Catalog temporarily unavailable' }, { status: 503 });
   }
-  return NextResponse.json({ metadata: { title, numberOfItems: books.length + records.length, subtitle: free.status === 'rejected' ? 'Free-book provider temporarily unavailable' : catalog.status === 'rejected' ? 'Open Library temporarily unavailable' : undefined }, links: [], groups }, { headers: { 'Content-Type': 'application/opds+json', 'Cache-Control': 'private, no-store' } });
+  return NextResponse.json({ metadata: { title, numberOfItems: books.length + records.length, subtitle: free.status === 'rejected' ? 'Free-book provider temporarily unavailable' : catalog.status === 'rejected' ? 'Open Library temporarily unavailable' : undefined }, links: [{ rel: 'search', href: '/api/bookstream/catalog{?q}', type: 'application/opds+json', templated: true }], groups }, { headers: { 'Content-Type': 'application/opds+json', 'Cache-Control': 'private, no-store' } });
 }

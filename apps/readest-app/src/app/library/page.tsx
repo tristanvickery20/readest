@@ -1946,6 +1946,15 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     updateLibrarySearchUrl(librarySearchTargetRef.current, librarySearchConfigRef.current);
   };
 
+  const handleCatalogSearch = (query: string) => {
+    const term = query.trim().slice(0, 160);
+    if (!term) return;
+    debouncedSearchUrlUpdate.cancel();
+    const url = new URL('/api/bookstream/catalog', window.location.origin);
+    url.searchParams.set('q', term);
+    router.push('/opds?quick=1&url=' + encodeURIComponent(url.toString()));
+  };
+
   const handleSearchQueryChange = (query: string) => {
     const urlQuery = new URLSearchParams(window.location.search).get('q') ?? '';
     pendingLibrarySearchQueryRef.current = query === urlQuery ? null : query;
@@ -2039,6 +2048,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           onSearchConfigChange={handleSearchConfigChange}
           onSearchQueryChange={handleSearchQueryChange}
           onSearchQueryApply={handleSearchQueryApply}
+          onCatalogSearch={appService?.appPlatform === 'web' ? handleCatalogSearch : undefined}
           onSearchTargetChange={handleSearchTargetChange}
         />
         <progress
@@ -2068,19 +2078,6 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
             <h2 className='text-lg font-bold'>Discover</h2>
             <span className='text-base-content/60 text-xs'>BookStream</span>
           </div>
-          {appService?.appPlatform === 'web' && (
-            <form className='flex gap-2' onSubmit={(event) => {
-              event.preventDefault();
-              const query = String(new FormData(event.currentTarget).get('query') ?? '').trim();
-              if (!query) return;
-              const url = new URL('/api/bookstream/catalog', window.location.origin);
-              url.searchParams.set('q', query);
-              router.push('/opds?quick=1&url=' + encodeURIComponent(url.toString()));
-            }}>
-              <input name='query' type='search' aria-label='Find books by title or author' placeholder='Search books or authors' maxLength={160} required className='input input-bordered min-w-0 flex-1' />
-              <button type='submit' className='btn btn-primary'>Search</button>
-            </form>
-          )}
           <button type='button' className='btn btn-primary w-full' onClick={() =>
             router.push('/opds?quick=1&url=' + encodeURIComponent('https://www.gutenberg.org/ebooks/search.opds/'))
           }>Browse &amp; Read Free Books</button>
