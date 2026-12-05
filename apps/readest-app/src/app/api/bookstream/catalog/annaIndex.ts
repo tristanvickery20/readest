@@ -32,15 +32,15 @@ export function validISBN(value: unknown): string | undefined {
 export function parseRecord(input: unknown): AnnaBibliographicRecord | null {
   if (!input || typeof input !== 'object') return null;
   const value = input as Record<string, unknown>;
-  const title = typeof value.title === 'string' ? value.title.trim().slice(0, 300) : '';
+  const title = typeof value['title'] === 'string' ? value['title'].trim().slice(0, 300) : '';
   if (!title) return null;
-  const authors = Array.isArray(value.authors) ? value.authors
+  const authors = Array.isArray(value['authors']) ? value['authors']
     .filter((author): author is string => typeof author === 'string')
     .map(author => author.trim().slice(0, 160)).filter(Boolean).slice(0, 6) : [];
   return {
-    title, authors, isbn: validISBN(value.isbn),
-    publisher: typeof value.publisher === 'string' ? value.publisher.slice(0, 160) : undefined,
-    year: typeof value.year === 'string' && /^\d{4}$/.test(value.year) ? value.year : undefined,
+    title, authors, isbn: validISBN(value['isbn']),
+    publisher: typeof value['publisher'] === 'string' ? value['publisher'].slice(0, 160) : undefined,
+    year: typeof value['year'] === 'string' && /^\d{4}$/.test(value['year']) ? value['year'] : undefined,
   };
 }
 
