@@ -1,0 +1,91 @@
+import { NextRequest, NextResponse } from 'next/server';
+
+type Person = { name: string; links: [] };
+type Link = { rel: string; href: string; type: string };
+type Entry = {
+  metadata: { id: string; title: string; author: Person[]; description?: string; language?: string[] };
+  links: Link[];
+  images: Link[];
+};
+type Gutenberg = { id: number; title: string; authors: { name: string }[]; languages: string[]; formats: Record<string, string> };
+type OpenLibrary = { key: string; title: string; author_name?: string[]; cover_i?: number; first_publish_year?: number };
+
+const EPUB = 'application/epub+zip';
+const ACQ = 'http://opds-spec.org/acquisition';
+const COVER = 'http://opds-spec.org/image';
+
+const safeGutenbergURL = (value: string) => {
+  try {
+    const u = new URL(value);
+    if (!['https:', 'http:'].includes(u.protocol) || !['www.gutenberg.org', 'gutenberg.org'].includes(u.hostname) || u.username || u.password || u.port) return null;
+    u.protocol = 'https:';
+    return u.toString();
+  } catch { return null; }
+};
+
+const people = (names: string[]): Person[] => names.slice(0, 6).map(name => ({ name, links: [] }));
+const fetchJSON = async <T,>(url: URL): Promise<T> => {
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(8000),
+    headers: { Accept: 'application/json', 'User-Agent': 'BookStream/2 (personal ebook discovery)' },
+    next: { revalidate: 3600 },
+  });
+  if (!response.ok) throw new Error('Catalog unavailable');
+  return response.json() as Promise<T>;
+};
+
+async function gutenberg(q: string, topic: string): Promise<Entry[]> {
+  const url = new URL('https://gutendex.com/books/');
+  url.searchParams.set('languages', 'en');
+  url.searchParams.set('copyright', 'false');
+  if (q) url.searchParams.set('search', q);
+  if (topic) url.searchParams.set('topic', topic);
+  const data = await fetchJSON<{ results: Gutenberg[] }>(url);
+  return (data.results ?? []).slice(0, 24).flatMap(book => {
+    if (!Number.isSafeInteger(book.id) || !book.title) return [];
+    const epub = Object.entries(book.formats ?? {}).filter(([type]) => type.split(';')[0]?.trim() === EPUB)
+      .map(([, href]) => safeGutenbergURL(href)).filter((href): href is string => !!href);
+    if (!epub.length) return [];
+    const cover = safeGutenbergURL(book.formats?.['image/jpeg'] ?? '');
+    return [{
+      metadata: { id: 'gutenberg:' + book.id, title: book.title, author: people((book.authors ?? []).map(a => a.name)), language: book.languages, description: 'Free ebook from Project Gutenberg.' },
+      links: [...new Set(epub)].map(href => ({ rel: ACQ + '/open-access', href, type: EPUB })),
+      images: cover ? [{ rel: COVER, href: cover, type: 'image/jpeg' }] : [],
+    }];
+  });
+}
+
+async function openLibrary(q: string): Promise<Entry[]> {
+  if (!q) return [];
+  const url = new URL('https://openlibrary.org/search.json');
+  url.searchParams.set('q', q);
+  url.searchParams.set('fields', 'key,title,author_name,cover_i,first_publish_year');
+  url.searchParams.set('limit', '24');
+  const data = await fetchJSON<{ docs: OpenLibrary[] }>(url);
+  return (data.docs ?? []).slice(0, 24).flatMap(book => {
+    if (!/^\/works\/OL\d+W$/.test(book.key) || !book.title) return [];
+    return [{
+      metadata: { id: book.key, title: book.title, author: people(book.author_name ?? []), description: 'Open Library catalog record. No free EPUB is guaranteed. Open the library record to check reading or borrowing availability.' },
+      links: [{ rel: ACQ, href: 'https://openlibrary.org' + book.key, type: 'text/html' }],
+      images: Number.isSafeInteger(book.cover_i) && Number(book.cover_i) > 0
+        ? [{ rel: COVER, href: 'https://covers.openlibrary.org/b/id/' + book.cover_i + '-M.jpg', type: 'image/jpeg' }] : [],
+    }];
+  });
+}
+
+export async function GET(request: NextRequest) {
+  const q = (request.nextUrl.searchParams.get('q') ?? '').trim().slice(0, 160);
+  const topic = (request.nextUrl.searchParams.get('topic') ?? '').trim().slice(0, 60);
+  const [free, catalog] = await Promise.allSettled([gutenberg(q, topic), openLibrary(q)]);
+  const books = free.status === 'fulfilled' ? free.value : [];
+  const records = catalog.status === 'fulfilled' ? catalog.value : [];
+  const groups = [
+    ...(books.length ? [{ metadata: { title: 'Read free now' }, links: [], publications: books }] : []),
+    ...(records.length ? [{ metadata: { title: 'Open Library • check availability' }, links: [], publications: records }] : []),
+  ];
+  const title = q ? 'Search: ' + q : topic || 'Popular free books';
+  if (free.status === 'rejected' && (!q || catalog.status === 'rejected')) {
+    return NextResponse.json({ error: 'Catalog temporarily unavailable' }, { status: 503 });
+  }
+  return NextResponse.json({ metadata: { title, numberOfItems: books.length + records.length, subtitle: free.status === 'rejected' ? 'Free-book provider temporarily unavailable' : catalog.status === 'rejected' ? 'Open Library temporarily unavailable' : undefined }, links: [], groups }, { headers: { 'Content-Type': 'application/opds+json', 'Cache-Control': 'private, no-store' } });
+}
