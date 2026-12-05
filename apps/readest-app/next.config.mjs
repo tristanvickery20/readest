@@ -44,6 +44,14 @@ const nextConfig = {
   },
   devIndicators: false,
   experimental: {
+    ...(process.env.VERCEL === '1' ? {
+      webpackMemoryOptimizations: true,
+      webpackBuildWorker: true,
+      parallelServerCompiles: false,
+      parallelServerBuildTraces: false,
+      serverSourceMaps: false,
+      cpus: 1,
+    } : {}),
     // Dev caching is on by default since Next 16.1. We deliberately turn OFF
     // Turbopack's build cache, which Next 16.4 enables by default: a build
     // interrupted mid-compile leaves a partial cache that the next build
@@ -79,6 +87,10 @@ const nextConfig = {
   serverExternalPackages: ['isows'],
   allowedDevOrigins: ['192.168.2.120'],
   webpack: (config, { isServer }) => {
+    if (process.env.VERCEL === '1' && !isDev) {
+      config.parallelism = 12;
+      config.cache = Object.freeze({ type: 'memory', maxGenerations: 0 });
+    }
     config.resolve.alias = {
       ...config.resolve.alias,
       nunjucks: 'nunjucks/browser/nunjucks.js',
