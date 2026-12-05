@@ -65,3 +65,27 @@ export function matchEPUBs(selected: OPDSPublication, publications: OPDSPublicat
     .flatMap(source => directEPUBs(source, base));
   return [...new Map(matches.map(match => [match.url, match])).values()];
 }
+
+/**
+ * Gutenberg's search OPDS feed is often a navigation feed, not an
+ * acquisition feed. The complete book metadata and EPUB links live at
+ * /ebooks/{id}.opds. Only follow bounded, same-provider detail links.
+ */
+export function gutenbergDetailURLs(document: Document, selected: OPDSPublication, base: string): string[] {
+  const target = normalize(titleOf(selected));
+  if (!target || !isGutenbergURL(base)) return [];
+  const found = new Map<string, number>();
+  for (const entry of Array.from(document.getElementsByTagNameNS('*', 'entry'))) {
+    const title = normalize(entry.getElementsByTagNameNS('*', 'title')[0]?.textContent || '');
+    const score = title === target ? 3 : title.startsWith(target + ' ') ? 2 : 0;
+    for (const link of Array.from(entry.getElementsByTagNameNS('*', 'link'))) {
+      const rel = (link.getAttribute('rel') || '').split(/\s+/);
+      const href = link.getAttribute('href');
+      if (!href || !rel.some(value => ['subsection', 'self', 'alternate'].includes(value))) continue;
+      const resolved = resolveURL(href, base);
+      if (!isGutenbergURL(resolved) || !/^\/ebooks\/\d+\.opds\/?$/.test(new URL(resolved).pathname)) continue;
+      found.set(resolved, Math.max(found.get(resolved) || 0, score));
+    }
+  }
+  return [...found.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([url]) => url);
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { OPDSPublication } from '@/types/opds';
-import { directEPUBs, matchEPUBs, sameWork } from './bookstreamResolver';
+import { directEPUBs, gutenbergDetailURLs, matchEPUBs, sameWork } from './bookstreamResolver';
 
 const make = (title: string, name: string, href?: string): OPDSPublication => ({
   metadata: { title, author: [{ name, links: [] }], language: 'en' },
@@ -26,4 +26,12 @@ describe('BookStream source matching', () => {
   it('does not pick similarly titled books and deduplicates URLs', () => {
     expect(matchEPUBs(book, [make('Pride and Prejudice 2', 'Jane Austen', '/ebooks/123.epub3.images'), correct, correct], base)).toHaveLength(1);
   });
+});
+
+it('follows Gutenberg navigation entries without trusting their incomplete metadata', () => {
+  const document = new DOMParser().parseFromString(
+    '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Other book</title><link rel="subsection" href="/ebooks/1.opds"/></entry><entry><title>Pride and Prejudice</title><link rel="subsection" href="/ebooks/1342.opds"/></entry><entry><title>Pride and Prejudice</title><link rel="subsection" href="https://example.org/ebooks/1342.opds"/></entry></feed>',
+    'application/xml',
+  );
+  expect(gutenbergDetailURLs(document, book, base)).toEqual([base + 'ebooks/1342.opds', base + 'ebooks/1.opds']);
 });

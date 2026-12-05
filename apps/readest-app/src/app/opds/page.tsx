@@ -78,7 +78,7 @@ import { Navigation } from './components/Navigation';
 import { normalizeCustomHeaders } from '@/utils/customHeaders';
 import { closeOPDSBrowser, stashOPDSReturnTarget } from './utils/opdsClose';
 import { findExistingBookForPublication } from './utils/findExistingBook';
-import { authorsOf, directEPUBs, isGutenbergURL, matchEPUBs, sameWork, titleOf } from './utils/bookstreamResolver';
+import { authorsOf, directEPUBs, gutenbergDetailURLs, isGutenbergURL, matchEPUBs, sameWork, titleOf } from './utils/bookstreamResolver';
 import Dialog from '@/components/Dialog';
 import { uniqueId } from '@/utils/misc';
 import { getHorizontalInsetStyle } from '@/utils/insets';
@@ -1297,23 +1297,28 @@ export default function BrowserPage() {
         const officialLookup = async () => {
           const url = new URL('https://www.gutenberg.org/ebooks/search.opds/');
           url.searchParams.set('query', titleOf(publication));
-          const signal = AbortSignal.timeout(10000);
+          const signal = AbortSignal.timeout(16000);
           const response = await fetchWithAuth(url.toString(), '', '', isWebAppPlatform(), { signal });
           if (!response.ok) return [];
           const document = parseOPDSXML(await response.text());
           if (document.documentElement.localName !== 'feed') return [];
           const feed = getFeed(document) as OPDSFeed;
-          const exact = [
+          const publications = [
             ...(feed.publications ?? []),
             ...(feed.groups ?? []).flatMap(group => group.publications ?? []),
-          ].filter(source => sameWork(publication, source)).slice(0, 3);
-          const direct = matchEPUBs(publication, exact, url.toString());
+          ];
+          const direct = matchEPUBs(publication, publications, url.toString());
           if (direct.length) return direct;
-          const details = await Promise.allSettled(exact.map(async source => {
+          const parsedDetails = publications.filter(source => sameWork(publication, source)).flatMap(source => {
             const link = getPublicationDetailHref(source);
-            if (!link) return [];
-            const detailURL = resolveURL(link.href, url.toString());
-            if (!isGutenbergURL(detailURL)) return [];
+            return link ? [resolveURL(link.href, url.toString())] : [];
+          });
+          const detailURLs = [...new Set([
+            ...gutenbergDetailURLs(document, publication, url.toString()),
+            ...parsedDetails,
+          ])].filter(detailURL => isGutenbergURL(detailURL) &&
+            /^\/ebooks\/\d+\.opds\/?$/.test(new URL(detailURL).pathname)).slice(0, 5);
+          const details = await Promise.allSettled(detailURLs.map(async detailURL => {
             const res = await fetchWithAuth(detailURL, '', '', isWebAppPlatform(), { signal });
             if (!res.ok) return [];
             const detail = parsePublicationDocument(await res.text(), detailURL);
