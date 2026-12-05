@@ -1269,7 +1269,14 @@ export default function BrowserPage() {
         return false;
       }
     };
-    if (!isGutenberg(state.baseURL)) {
+    let isBookStreamCatalog = false;
+    try {
+      const base = new URL(state.baseURL);
+      isBookStreamCatalog = base.origin === window.location.origin && base.pathname === '/api/bookstream/catalog';
+    } catch {
+      // Invalid catalog URL: do not automatically download.
+    }
+    if (!isGutenberg(state.baseURL) && !isBookStreamCatalog) {
       openDetails();
       return;
     }
@@ -1286,6 +1293,7 @@ export default function BrowserPage() {
       const url = resolveURL(link.href, state.baseURL);
       return isGutenberg(url) ? [{ url, type: link.type }] : [];
     });
+    candidates.sort((a, b) => Number(b.url.includes('.epub3')) - Number(a.url.includes('.epub3')));
     if (!candidates.length) {
       openDetails();
       return;
