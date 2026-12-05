@@ -27,11 +27,11 @@ const safeGutenbergURL = (value: string) => {
 const people = (names: string[]): Person[] => names.slice(0, 6).map(name => ({ name, links: [] }));
 const fetchJSON = async <T,>(url: URL): Promise<T> => {
   const response = await fetch(url, {
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(12000),
     headers: { Accept: 'application/json', 'User-Agent': 'BookStream/2 (personal ebook discovery)' },
     next: { revalidate: 3600 },
   });
-  if (!response.ok) throw new Error('Catalog unavailable');
+  if (!response.ok) throw new Error('Catalog provider HTTP ' + response.status);
   return response.json() as Promise<T>;
 };
 
@@ -67,9 +67,36 @@ async function openLibrary(q: string): Promise<Entry[]> {
     if (!/^\/works\/OL\d+W$/.test(book.key) || !book.title) return [];
     return [{
       metadata: { id: book.key, title: book.title, author: people(book.author_name ?? []), description: 'Open Library catalog record. No free EPUB is guaranteed. Open the library record to check reading or borrowing availability.' },
-      links: [{ rel: ACQ, href: 'https://openlibrary.org' + book.key, type: 'text/html' }],
+      links: [{ rel: 'alternate', href: 'https://openlibrary.org' + book.key, type: 'text/html' }],
       images: Number.isSafeInteger(book.cover_i) && Number(book.cover_i) > 0
         ? [{ rel: COVER, href: 'https://covers.openlibrary.org/b/id/' + book.cover_i + '-M.jpg', type: 'image/jpeg' }] : [],
+    }];
+  });
+}
+
+type AppleBook = { trackId: number; trackName?: string; artistName?: string; trackViewUrl?: string; kind?: string };
+async function appleBooks(q: string): Promise<Entry[]> {
+  if (!q) return [];
+  const url = new URL('https://itunes.apple.com/search');
+  url.searchParams.set('term', q);
+  url.searchParams.set('country', 'US');
+  url.searchParams.set('media', 'ebook');
+  url.searchParams.set('entity', 'ebook');
+  url.searchParams.set('limit', '20');
+  const data = await fetchJSON<{ results: AppleBook[] }>(url);
+  return (data.results ?? []).flatMap(book => {
+    if (!Number.isSafeInteger(book.trackId) || !book.trackName || !book.trackViewUrl) return [];
+    let target: URL;
+    try { target = new URL(book.trackViewUrl); } catch { return []; }
+    if (target.protocol !== 'https:' || !['books.apple.com', 'itunes.apple.com'].includes(target.hostname) || target.username || target.password || target.port) return [];
+    return [{
+      metadata: {
+        id: 'apple-books:' + book.trackId, title: book.trackName,
+        author: people(book.artistName ? [book.artistName] : []),
+        description: 'Apple Books catalog result. Check the store for availability and price. No free EPUB is guaranteed.',
+      },
+      links: [{ rel: 'alternate', href: target.toString(), type: 'text/html' }],
+      images: [],
     }];
   });
 }
@@ -80,6 +107,11 @@ export async function GET(request: NextRequest) {
   const [free, catalog] = await Promise.allSettled([gutenberg(q, topic), openLibrary(q)]);
   const books = free.status === 'fulfilled' ? free.value : [];
   const records = catalog.status === 'fulfilled' ? catalog.value : [];
+  const fallback = q && !records.length ? await Promise.allSettled([appleBooks(q)]).then(results => results[0]) : undefined;
+  const store = fallback?.status === 'fulfilled' ? fallback.value : [];
+  if (free.status === 'rejected') console.warn('BookStream Gutenberg:', String(free.reason));
+  if (catalog.status === 'rejected') console.warn('BookStream Open Library:', String(catalog.reason));
+  if (fallback?.status === 'rejected') console.warn('BookStream Apple Books:', String(fallback.reason));
   const anna: Entry[] = searchAnnaIndex(q).map((book, index) => ({
     metadata: {
       id: 'anna-metadata:' + (book.isbn || String(index)),
@@ -88,17 +120,18 @@ export async function GET(request: NextRequest) {
       description: [book.publisher, book.year, book.isbn ? 'ISBN: ' + book.isbn : '',
         'Bibliographic metadata only. Ebook availability is not verified.'].filter(Boolean).join(' · '),
     },
-    links: book.isbn ? [{ rel: ACQ, href: 'https://openlibrary.org/isbn/' + book.isbn, type: 'text/html' }] : [],
+    links: book.isbn ? [{ rel: 'alternate', href: 'https://openlibrary.org/isbn/' + book.isbn, type: 'text/html' }] : [],
     images: book.isbn ? [{ rel: COVER, href: 'https://covers.openlibrary.org/b/isbn/' + book.isbn + '-M.jpg', type: 'image/jpeg' }] : [],
   }));
   const groups = [
     ...(books.length ? [{ metadata: { title: 'Read free now' }, links: [], publications: books }] : []),
     ...(records.length ? [{ metadata: { title: 'Open Library • check availability' }, links: [], publications: records }] : []),
+    ...(store.length ? [{ metadata: { title: 'Apple Books · check availability' }, links: [], publications: store }] : []),
     ...(anna.length ? [{ metadata: { title: 'Anna bibliographic records' }, links: [], publications: anna }] : []),
   ];
   const title = q ? 'Search: ' + q : topic || 'Popular free books';
-  if (free.status === 'rejected' && (!q || catalog.status === 'rejected') && !anna.length) {
+  if (free.status === 'rejected' && (!q || (catalog.status === 'rejected' && fallback?.status !== 'fulfilled')) && !anna.length) {
     return NextResponse.json({ error: 'Catalog temporarily unavailable' }, { status: 503 });
   }
-  return NextResponse.json({ metadata: { title, numberOfItems: books.length + records.length + anna.length, subtitle: free.status === 'rejected' ? 'Free-book provider temporarily unavailable' : catalog.status === 'rejected' ? 'Open Library temporarily unavailable' : undefined }, links: [{ rel: 'search', href: '/api/bookstream/catalog{?q}', type: 'application/opds+json', templated: true }], groups }, { headers: { 'Content-Type': 'application/opds+json', 'Cache-Control': 'private, no-store' } });
+  return NextResponse.json({ metadata: { title, numberOfItems: books.length + records.length + anna.length + store.length, subtitle: free.status === 'rejected' ? 'Free-book provider temporarily unavailable' : catalog.status === 'rejected' ? 'Open Library temporarily unavailable' : undefined }, links: [{ rel: 'search', href: '/api/bookstream/catalog{?q}', type: 'application/opds+json', templated: true }], groups }, { headers: { 'Content-Type': 'application/opds+json', 'Cache-Control': 'private, no-store' } });
 }

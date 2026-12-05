@@ -295,6 +295,21 @@ export function PublicationView({
   );
 
   const content = publication.metadata?.[SYMBOL.CONTENT] || publication.metadata?.content;
+  const catalogRecordLink = useMemo(() => {
+    // Only handle the known metadata-only providers added by BookStream.
+    if (!baseURL.includes('/api/bookstream/catalog')) return null;
+    for (const link of publication.links) {
+      if (link.type !== 'text/html' || !link.href) continue;
+      const rels = Array.isArray(link.rel) ? link.rel : [link.rel];
+      if (!rels.includes('alternate')) continue;
+      try {
+        const url = new URL(link.href);
+        if (url.protocol === 'https:' && ['openlibrary.org', 'books.apple.com', 'itunes.apple.com'].includes(url.hostname) && !url.username && !url.password && !url.port) return url.toString();
+      } catch { continue; }
+    }
+    return null;
+  }, [baseURL, publication.links]);
+
   const description = publication.metadata?.description;
   // OPDS 2.0 JSON keeps the summary in the plain `description` string (no typed
   // <content>), and catalogs like pglaf/Gutenberg fill it with HTML. Fall back
@@ -352,7 +367,13 @@ export function PublicationView({
             )}
           </div>
 
-          {!downloadedBook &&
+          {catalogRecordLink && (
+            <a href={catalogRecordLink} target='_blank' rel='noopener noreferrer' className='btn btn-primary rounded-3xl px-4'>
+              Check availability
+            </a>
+          )}
+
+          {!downloadedBook && !catalogRecordLink &&
             acquisitionLinks.length === 0 &&
             streamLinks.length === 0 &&
             audioTracks.length === 0 && (
