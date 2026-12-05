@@ -2063,19 +2063,39 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         />
       </div>
       {!isSelectMode && (
-        <div className='bg-base-100 shrink-0 px-4 py-3'>
-          <button
-            type='button'
-            className='btn btn-primary w-full'
-            onClick={() =>
-              router.push('/opds?quick=1&url=' + encodeURIComponent('https://www.gutenberg.org/ebooks/search.opds/'))
-            }
-          >
-            Browse &amp; Read Free Books
-          </button>
-          <p className='text-base-content/70 mt-1 text-center text-xs'>
-            BookStream · Tap a cover to open an available EPUB.
-          </p>
+        <div className='bg-base-100 shrink-0 space-y-3 px-4 py-3'>
+          <div className='flex items-baseline justify-between'>
+            <h2 className='text-lg font-bold'>Discover</h2>
+            <span className='text-base-content/60 text-xs'>BookStream</span>
+          </div>
+          {appService?.appPlatform === 'web' && (
+            <form className='flex gap-2' onSubmit={(event) => {
+              event.preventDefault();
+              const query = String(new FormData(event.currentTarget).get('query') ?? '').trim();
+              if (!query) return;
+              const url = new URL('/api/bookstream/catalog', window.location.origin);
+              url.searchParams.set('q', query);
+              router.push('/opds?quick=1&url=' + encodeURIComponent(url.toString()));
+            }}>
+              <input name='query' type='search' aria-label='Find books by title or author' placeholder='Search books or authors' maxLength={160} required className='input input-bordered min-w-0 flex-1' />
+              <button type='submit' className='btn btn-primary'>Search</button>
+            </form>
+          )}
+          <button type='button' className='btn btn-primary w-full' onClick={() =>
+            router.push('/opds?quick=1&url=' + encodeURIComponent('https://www.gutenberg.org/ebooks/search.opds/'))
+          }>Browse &amp; Read Free Books</button>
+          {appService?.appPlatform === 'web' && (
+            <div className='flex gap-2 overflow-x-auto' aria-label='Browse genres'>
+              {['Popular', 'Fantasy', 'Mystery', 'Adventure', 'Romance', 'History'].map(topic => (
+                <button key={topic} type='button' className='btn btn-outline btn-sm shrink-0' onClick={() => {
+                  const url = new URL('/api/bookstream/catalog', window.location.origin);
+                  if (topic !== 'Popular') url.searchParams.set('topic', topic.toLowerCase());
+                  router.push('/opds?quick=1&url=' + encodeURIComponent(url.toString()));
+                }}>{topic}</button>
+              ))}
+            </div>
+          )}
+          <p className='text-base-content/70 text-center text-xs'>Free EPUBs open in the reader; other titles show library availability.</p>
         </div>
       )}
       {(loading || isSyncing || isPullingLibrary) && (
