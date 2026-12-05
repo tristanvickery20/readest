@@ -78,6 +78,7 @@ import { Navigation } from './components/Navigation';
 import { normalizeCustomHeaders } from '@/utils/customHeaders';
 import { closeOPDSBrowser, stashOPDSReturnTarget } from './utils/opdsClose';
 import { findExistingBookForPublication } from './utils/findExistingBook';
+import { authorsOf, directEPUBs, isGutenbergURL, matchEPUBs, sameWork, titleOf } from './utils/bookstreamResolver';
 import Dialog from '@/components/Dialog';
 import { uniqueId } from '@/utils/misc';
 import { getHorizontalInsetStyle } from '@/utils/insets';
@@ -1257,18 +1258,6 @@ export default function BrowserPage() {
       openDetails();
       return;
     }
-    const isGutenberg = (value: string) => {
-      try {
-        const url = new URL(value);
-        return (
-          url.protocol === 'https:' &&
-          ['www.gutenberg.org', 'gutenberg.org'].includes(url.hostname) &&
-          !url.username && !url.password && !url.port
-        );
-      } catch {
-        return false;
-      }
-    };
     let isBookStreamCatalog = false;
     try {
       const base = new URL(state.baseURL);
@@ -1276,31 +1265,75 @@ export default function BrowserPage() {
     } catch {
       // Invalid catalog URL: do not automatically download.
     }
-    if (!isGutenberg(state.baseURL) && !isBookStreamCatalog) {
+    if (!isGutenbergURL(state.baseURL) && !isBookStreamCatalog) {
       openDetails();
       return;
     }
-    const candidates = publication.links.flatMap((link) => {
-      const rels = Array.isArray(link.rel) ? link.rel : [link.rel ?? ''];
-      if (
-        !link.href ||
-        link.templated ||
-        link.properties?.price ||
-        link.properties?.indirectAcquisition ||
-        parseMediaType(link.type)?.mediaType !== 'application/epub+zip' ||
-        !rels.some((rel) => rel === REL.ACQ || rel === REL.ACQ + '/open-access')
-      ) return [];
-      const url = resolveURL(link.href, state.baseURL);
-      return isGutenberg(url) ? [{ url, type: link.type }] : [];
-    });
-    candidates.sort((a, b) => Number(b.url.includes('.epub3')) - Number(a.url.includes('.epub3')));
-    if (!candidates.length) {
+    let candidates = directEPUBs(publication, state.baseURL);
+    if (!candidates.length && !isBookStreamCatalog) {
       openDetails();
       return;
     }
     quickReadBusy.current = true;
-    setQuickReadTitle(getOPDSLocalizedText(publication.metadata.title) || _('Untitled'));
+    setQuickReadTitle(titleOf(publication) || _('Untitled'));
     try {
+      if (!candidates.length && isBookStreamCatalog && titleOf(publication) && authorsOf(publication).length) {
+        // Resolve the chosen work, not just the original broad search terms.
+        // The independent catalog engine supplies eligible direct acquisitions.
+        const query = titleOf(publication) + ' ' + authorsOf(publication)[0];
+        const catalogLookup = async () => {
+          const url = new URL('/api/bookstream/catalog', window.location.origin);
+          url.searchParams.set('q', query);
+          const res = await fetch(url, { signal: AbortSignal.timeout(10000), cache: 'no-store' });
+          if (!res.ok) return [];
+          const feed = await res.json() as OPDSFeed;
+          return matchEPUBs(publication, [
+            ...(feed.publications ?? []),
+            ...(feed.groups ?? []).flatMap(group => group.publications ?? []),
+          ], url.toString());
+        };
+        // Official Gutenberg feed provides a fallback independent of Gutendex.
+        // No credentials from another catalog are passed to either lookup.
+        const officialLookup = async () => {
+          const url = new URL('https://www.gutenberg.org/ebooks/search.opds/');
+          url.searchParams.set('query', titleOf(publication));
+          const signal = AbortSignal.timeout(10000);
+          const response = await fetchWithAuth(url.toString(), '', '', isWebAppPlatform(), { signal });
+          if (!response.ok) return [];
+          const document = parseOPDSXML(await response.text());
+          if (document.documentElement.localName !== 'feed') return [];
+          const feed = getFeed(document) as OPDSFeed;
+          const exact = [
+            ...(feed.publications ?? []),
+            ...(feed.groups ?? []).flatMap(group => group.publications ?? []),
+          ].filter(source => sameWork(publication, source)).slice(0, 3);
+          const direct = matchEPUBs(publication, exact, url.toString());
+          if (direct.length) return direct;
+          const details = await Promise.allSettled(exact.map(async source => {
+            const link = getPublicationDetailHref(source);
+            if (!link) return [];
+            const detailURL = resolveURL(link.href, url.toString());
+            if (!isGutenbergURL(detailURL)) return [];
+            const res = await fetchWithAuth(detailURL, '', '', isWebAppPlatform(), { signal });
+            if (!res.ok) return [];
+            const detail = parsePublicationDocument(await res.text(), detailURL);
+            return detail ? matchEPUBs(publication, [detail], detailURL) : [];
+          }));
+          return details.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+        };
+        const results = await Promise.allSettled([catalogLookup(), officialLookup()]);
+        candidates = [...new Map(results.flatMap(result =>
+          result.status === 'fulfilled' ? result.value : []).map(candidate => [candidate.url, candidate])).values()];
+        candidates.sort((a, b) => Number(b.url.includes('.epub3')) - Number(a.url.includes('.epub3')));
+      }
+      if (!candidates.length) {
+        eventDispatcher.dispatch('toast', {
+          type: 'warning',
+          message: 'No matching direct EPUB found. Check reading or borrowing availability.',
+        });
+        openDetails();
+        return;
+      }
       const existing = await findBookByOPDSSources(appService, {
         catalogId: catalogSourceId,
         sourceUrls: candidates.map((candidate) => candidate.url),
@@ -1312,7 +1345,9 @@ export default function BrowserPage() {
       }
       for (const candidate of candidates) {
         try {
-          const book = await handleDownload(candidate.url, candidate.type, undefined, publication);
+          const book = await handleDownload(candidate.url, candidate.type, undefined, candidate.publication, {
+            username: '', password: '', customHeaders: {}, certOwner: {},
+          });
           if (book) {
             navigateToReader(router, [book.hash]);
             return;
