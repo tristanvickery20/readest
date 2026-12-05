@@ -89,7 +89,7 @@ const nextConfig = {
   webpack: (config, { isServer }) => {
     if (process.env.VERCEL === '1' && !isDev) {
       config.parallelism = 12;
-      config.cache = Object.freeze({ type: 'memory', maxGenerations: 0 });
+      config.cache = false;
     }
     config.resolve.alias = {
       ...config.resolve.alias,
